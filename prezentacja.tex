@@ -1,0 +1,544 @@
+%==============================================================================
+%  Prezentacja naukowa (Beamer)
+%  Etap 1 projektu ML: EDA i profilowanie danych
+%  Dataset: ceny mieszkan w Polsce (sprzedaz + najem), 2023-2024
+%
+%  Kompilacja:  pdflatex prezentacja.tex   (dwukrotnie, dla spisu tresci)
+%==============================================================================
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\useinnertheme{circles}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{siunitx}
+\usepackage{bm}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{caption}[numbered]
+
+\title[EDA cen mieszkan w Polsce]{Predykcja cen mieszkan w Polsce \\ Etap I: Eksploracyjna analiza danych i profilowanie}
+\subtitle{Rozklady cen, korelacje Pearsona/Spearmana, detekcja wartosci odstajacych}
+\author{Projekt Machine Learning}
+\institute{Analiza rynku nieruchomosci 2023--2024}
+\date{\today}
+
+\begin{document}
+
+%------------------------------------------------------------------------------
+\begin{frame}
+  \titlepage
+\end{frame}
+
+%------------------------------------------------------------------------------
+\begin{frame}{Plan prezentacji}
+  \tableofcontents
+\end{frame}
+
+%==============================================================================
+\section{Wprowadzenie i cel badania}
+%==============================================================================
+\begin{frame}{Cel i zakres etapu I}
+  \textbf{Cel nadrzedny projektu:} budowa modelu predykcyjnego ceny mieszkania
+  $\hat{y} = f(\bm{x})$ na podstawie cech $\bm{x} \in \mathbb{R}^p$.
+
+  \medskip
+  \textbf{Etap I --- profilowanie i EDA} stanowi fundament modelowania:
+  \begin{itemize}
+    \item ocena jakosci danych (braki, typy, kardynalnosc cech),
+    \item charakterystyka rozkladu zmiennej celu (cena),
+    \item pomiar zaleznosci liniowych i monotonicznych (Pearson, Spearman),
+    \item identyfikacja obserwacji odstajacych (IQR, Z-score).
+    \item porownanie cen miedzy miastami (sprzedaz/najem, rentownosc).
+  \end{itemize}
+
+  \medskip
+  \begin{block}{Zasada metodologiczna}
+    Zrozumienie struktury danych \emph{przed} modelowaniem redukuje ryzyko
+    blednych zalozen (np. normalnosci) i poprawia jakosc predykcji.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Charakterystyka zbioru danych}
+  \begin{columns}
+    \column{0.55\textwidth}
+    \begin{itemize}
+      \item Zrodlo: miesieczne migawki ofert (2023-08 -- 2024-06).
+      \item Dwa segmenty rynku:
+        \begin{itemize}
+          \item \textbf{sprzedaz} (\emph{sale}): $n \approx \num{195568}$,
+          \item \textbf{najem} (\emph{rent}): $n \approx \num{70847}$.
+        \end{itemize}
+      \item Lacznie: $\num{266415}$ rekordow, $30$ kolumn.
+      \item $15$ cech numerycznych + atrybuty kategoryczne i logiczne.
+    \end{itemize}
+    \column{0.45\textwidth}
+    \small
+    \begin{block}{Przykladowe cechy $\bm{x}$}
+      \texttt{squareMeters}, \texttt{rooms}, \texttt{floor},
+      \texttt{buildYear}, \texttt{centreDistance}, \texttt{poiCount},
+      odleglosci do POI (szkola, klinika, apteka, \dots).
+    \end{block}
+    \begin{block}{Zmienna celu $y$}
+      \texttt{price} --- cena w PLN
+      (sprzedaz: cena calkowita; najem: czynsz miesieczny).
+    \end{block}
+  \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Profilowanie danych}
+%==============================================================================
+\begin{frame}{Profilowanie: braki danych}
+  Dla kolumny $j$ definiujemy wspolczynnik brakow:
+  \[
+    r_j \;=\; \frac{1}{n}\sum_{i=1}^{n} \mathbb{1}\!\left[x_{ij}=\text{NA}\right],
+    \qquad r_j \in [0,1].
+  \]
+  \begin{columns}
+    \column{0.5\textwidth}
+    \footnotesize
+    \begin{tabular}{lr}
+      \toprule
+      Kolumna & Braki [\%] \\
+      \midrule
+      \texttt{condition}        & 74.31 \\
+      \texttt{buildingMaterial} & 39.93 \\
+      \texttt{type}             & 22.15 \\
+      \texttt{buildYear}        & 19.48 \\
+      \texttt{floor}            & 16.22 \\
+      \texttt{hasElevator}      &  5.11 \\
+      \bottomrule
+    \end{tabular}
+    \column{0.5\textwidth}
+    \begin{itemize}
+      \item \texttt{condition} oraz \texttt{buildingMaterial} maja wysoki
+            odsetek brakow --- wymagaja strategii imputacji lub kodowania
+            ,,brak'' jako osobnej kategorii.
+      \item Cechy przestrzenne (odleglosci, wspolrzedne) sa niemal kompletne.
+      \item Decyzje o imputacji przenosimy do etapu inzynierii cech.
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Analiza rozkladow cen}
+%==============================================================================
+\begin{frame}{Momenty rozkladu --- aparat matematyczny}
+  Dla proby cen $\{y_i\}_{i=1}^{n}$ obliczamy momenty centralne.
+  \begin{columns}
+    \column{0.5\textwidth}
+    \textbf{Srednia i wariancja:}
+    \[
+      \bar{y}=\frac{1}{n}\sum_{i=1}^{n} y_i,\quad
+      s^2=\frac{1}{n-1}\sum_{i=1}^{n}(y_i-\bar{y})^2
+    \]
+    \textbf{Skosnosc (asymetria):}
+    \[
+      g_1=\frac{\tfrac{1}{n}\sum_i (y_i-\bar{y})^3}{\left(\tfrac{1}{n}\sum_i (y_i-\bar{y})^2\right)^{3/2}}
+    \]
+    \column{0.5\textwidth}
+    \textbf{Kurtoza nadwyzkowa:}
+    \[
+      g_2=\frac{\tfrac{1}{n}\sum_i (y_i-\bar{y})^4}{\left(\tfrac{1}{n}\sum_i (y_i-\bar{y})^2\right)^{2}}-3
+    \]
+    \textbf{Wspolczynnik zmiennosci:}
+    \[
+      \mathrm{CV}=\frac{s}{\bar{y}}
+    \]
+  \end{columns}
+  \medskip
+  \begin{block}{Interpretacja}
+    $g_1>0$ --- prawostronna asymetria (dlugi ogon wysokich cen);
+    $g_2>0$ --- rozklad leptokurtyczny (ciezsze ogony niz w rozkladzie normalnym).
+  \end{block}
+\end{frame}
+
+\begin{frame}{Wyniki: statystyki rozkladu ceny}
+  \begin{table}
+    \centering
+    \begin{tabular}{lrrrrrr}
+      \toprule
+      Rynek & $\bar{y}$ & mediana & $s$ & CV & skosnosc $g_1$ & kurtoza $g_2$ \\
+      \midrule
+      sprzedaz & \num{784183} & \num{699000} & --- & 0.522 & 1.757 & 4.526 \\
+      najem    & \num{3853}   & \num{3100}   & --- & 0.618 & 2.546 & 8.646 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \medskip
+  \begin{itemize}
+    \item Oba rozklady sa \textbf{silnie prawostronnie skosne} ($g_1>0$)
+          i \textbf{leptokurtyczne} ($g_2>0$).
+    \item $\bar{y}>\text{mediana}$ --- typowa relacja dla rozkladow z prawym ogonem.
+    \item Rynek najmu wykazuje wieksza asymetrie i ,,ciezsze'' ogony.
+  \end{itemize}
+  \begin{alertblock}{Wniosek dla modelowania}
+    Surowa cena \emph{nie} spelnia zalozenia normalnosci --- rozwazamy
+    transformacje stabilizujaca.
+  \end{alertblock}
+\end{frame}
+
+\begin{frame}{Transformacja logarytmiczna i test normalnosci}
+  Dla rozkladow prawoskosnych stosujemy transformacje:
+  \[
+    z_i = \ln(y_i), \qquad y_i>0.
+  \]
+  Jesli $Y$ ma rozklad log-normalny, to $\ln Y \sim \mathcal{N}(\mu,\sigma^2)$.
+
+  \medskip
+  \textbf{Test D'Agostino--Pearsona} laczy skosnosc i kurtoze w statystyke:
+  \[
+    K^2 = Z_1(g_1)^2 + Z_2(g_2)^2 \;\sim\; \chi^2_{(2)},
+  \]
+  gdzie $Z_1, Z_2$ to transformacje $g_1, g_2$ do rozkladu w przyblizeniu normalnego.
+
+  \begin{table}
+    \centering\small
+    \begin{tabular}{lcc}
+      \toprule
+      Rynek & $p$-value (cena surowa) & $p$-value ($\ln$ ceny) \\
+      \midrule
+      sprzedaz & $\approx 0$ & $2.83\times 10^{-2}$ \\
+      najem    & $\approx 0$ & $4.17\times 10^{-78}$ \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \footnotesize
+  Transformacja $\ln$ radykalnie przybliza rozklad sprzedazy do normalnego
+  (wzrost $p$ o kilkadziesiat rzedow wielkosci), choc hipoteza $H_0$ nadal
+  jest formalnie odrzucana przy duzym $n$.
+\end{frame}
+
+\begin{frame}{Wizualizacja rozkladow cen}
+  \begin{columns}
+    \column{0.5\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/02_price_distribution_sale.png}
+    \footnotesize Rynek sprzedazy: histogram, skala log, boxplot, QQ-plot.
+    \column{0.5\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/03_price_kde_compare.png}
+    \footnotesize Porownanie gestosci $\ln(\text{cena})$: sprzedaz vs. najem.
+  \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Analiza korelacji}
+%==============================================================================
+\begin{frame}{Korelacja Pearsona vs. Spearmana}
+  \begin{columns}
+    \column{0.5\textwidth}
+    \textbf{Pearson} --- zaleznosc \emph{liniowa}:
+    \[
+      r_{XY}=\frac{\sum_i (x_i-\bar{x})(y_i-\bar{y})}
+                   {\sqrt{\sum_i (x_i-\bar{x})^2}\sqrt{\sum_i (y_i-\bar{y})^2}}
+    \]
+    \column{0.5\textwidth}
+    \textbf{Spearman} --- zaleznosc \emph{monotoniczna} (Pearson na rangach):
+    \[
+      \rho = 1 - \frac{6\sum_i d_i^2}{n(n^2-1)},\quad d_i=\mathrm{rk}(x_i)-\mathrm{rk}(y_i)
+    \]
+  \end{columns}
+  \medskip
+  \begin{block}{Dlaczego oba wspolczynniki?}
+    \begin{itemize}
+      \item $r \in [-1,1]$ wychwytuje tylko liniowosc i jest wrazliwy na outliery.
+      \item $\rho$ jest odporny na wartosci odstajace oraz wychwytuje
+            nieliniowe, lecz monotoniczne zaleznosci.
+      \item Rozbieznosc $r$ vs. $\rho$ sygnalizuje nieliniowosc lub wplyw outlierow.
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+\begin{frame}{Wyniki korelacji z cena}
+  \begin{columns}
+    \column{0.5\textwidth}
+    \centering \footnotesize \textbf{Sprzedaz}
+    \begin{tabular}{lrr}
+      \toprule
+      Cecha & Pearson & Spearman \\
+      \midrule
+      \texttt{squareMeters}       &  0.638 &  0.586 \\
+      \texttt{rooms}              &  0.495 &  0.470 \\
+      \texttt{buildYear}          &  0.141 &  0.234 \\
+      \texttt{restaurantDistance} & -0.106 & -0.164 \\
+      \texttt{centreDistance}     &  0.090 &  0.141 \\
+      \bottomrule
+    \end{tabular}
+    \column{0.5\textwidth}
+    \centering \footnotesize \textbf{Najem}
+    \begin{tabular}{lrr}
+      \toprule
+      Cecha & Pearson & Spearman \\
+      \midrule
+      \texttt{squareMeters}       &  0.766 &  0.677 \\
+      \texttt{rooms}              &  0.644 &  0.608 \\
+      \texttt{restaurantDistance} & -0.155 & -0.240 \\
+      \texttt{poiCount}           &  0.181 &  0.235 \\
+      \texttt{clinicDistance}     & -0.147 & -0.203 \\
+      \bottomrule
+    \end{tabular}
+  \end{columns}
+  \medskip
+  \begin{itemize}
+    \item Dominujacy predyktor: \texttt{squareMeters} (powierzchnia).
+    \item Odleglosci do POI koreluja \emph{ujemnie} --- blizej centrum = drozej.
+    \item $\rho > r$ dla \texttt{buildYear} (sprzedaz) --- zaleznosc monotoniczna, lecz nieliniowa.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Mapy korelacji (macierze cieplne)}
+  \begin{columns}
+    \column{0.5\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/04_corr_pearson_sale.png}
+    \footnotesize Pearson --- rynek sprzedazy.
+    \column{0.5\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/04_corr_spearman_rent.png}
+    \footnotesize Spearman --- rynek najmu.
+  \end{columns}
+  \medskip
+  \footnotesize
+  Wysokie korelacje miedzy cechami (np. \texttt{rooms}--\texttt{squareMeters})
+  wskazuja na potencjalna \textbf{wspolliniowosc} --- istotna przy modelach liniowych.
+\end{frame}
+
+%==============================================================================
+\section{Wartosci odstajace}
+%==============================================================================
+\begin{frame}{Detekcja wartosci odstajacych --- metody}
+  \begin{columns}
+    \column{0.5\textwidth}
+    \textbf{Regula IQR (Tukey):}
+    \[
+      \mathrm{IQR}=Q_3-Q_1
+    \]
+    Obserwacja jest odstajaca, gdy:
+    \[
+      y_i < Q_1 - 1.5\,\mathrm{IQR} \;\;\lor\;\; y_i > Q_3 + 1.5\,\mathrm{IQR}
+    \]
+    Metoda nieparametryczna, odporna na rozklad.
+    \column{0.5\textwidth}
+    \textbf{Z-score:}
+    \[
+      z_i=\frac{y_i-\bar{y}}{s},\qquad |z_i|>3 \Rightarrow \text{outlier}
+    \]
+    Zaklada rozklad w przyblizeniu normalny.
+    \medskip
+    \textbf{Wariant odporny} --- $z$ na $\ln(y)$:
+    \[
+      z_i^{\log}=\frac{\ln y_i-\overline{\ln y}}{s_{\ln y}}
+    \]
+    stabilizuje wariancje rozkladow skosnych.
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Wyniki detekcji outlierow}
+  \begin{table}
+    \centering \small
+    \begin{tabular}{lrrrr}
+      \toprule
+      Rynek & $n$ & IQR [\%] & $|z|>3$ [\%] & $|z_{\log}|>3$ [\%] \\
+      \midrule
+      sprzedaz & \num{195568} & 5.53 & 1.84 & 0.14 \\
+      najem    & \num{70847}  & 7.75 & 2.64 & 0.96 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \medskip
+  \begin{itemize}
+    \item Metoda IQR oznacza najwiecej obserwacji (5--8\%) --- zgodnie z prawoskosnoscia.
+    \item Klasyczny Z-score na skali surowej jest zawyzony przez asymetrie.
+    \item Po transformacji logarytmicznej liczba outlierow spada
+          radykalnie ($\le 1\%$) --- potwierdza log-normalny charakter danych.
+  \end{itemize}
+  \begin{block}{Granice IQR (sprzedaz)}
+    $Q_1=\num{520000}$, $Q_3=\num{930000}$, $\mathrm{IQR}=\num{410000}$,
+    granica gorna $=\num{1545000}$ PLN.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Wizualizacja wartosci odstajacych}
+  \begin{columns}
+    \column{0.5\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/05_outliers_sale.png}
+    \footnotesize Sprzedaz --- boxplot i granice IQR.
+    \column{0.5\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/05_outliers_rent.png}
+    \footnotesize Najem --- boxplot i granice IQR.
+  \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Porownanie miedzy miastami}
+%==============================================================================
+\begin{frame}{Normalizacja ceny: cena za metr kwadratowy}
+  Bezposrednie porownanie cen calkowitych miedzy miastami jest obciazone
+  roznicami w metrazu. Wprowadzamy znormalizowana miare:
+  \[
+    u_i \;=\; \frac{y_i}{a_i}, \qquad a_i = \texttt{squareMeters}_i,
+  \]
+  czyli \textbf{cene za metr kwadratowy} $u_i$ [PLN/m\textsuperscript{2}].
+
+  \medskip
+  \begin{block}{Dlaczego mediana, a nie srednia?}
+    Ze wzgledu na prawoskosnosc rozkladu (wykazana wczesniej), do porownan
+    miast uzywamy \textbf{mediany} $\mathrm{med}(u)$ --- estymatora odpornego
+    na wartosci odstajace, lepiej opisujacego ,,typowa'' cene niz srednia.
+  \end{block}
+
+  \medskip
+  Dla segmentow rynku $m \in \{\text{sprzedaz}, \text{najem}\}$ i miasta $c$
+  liczymy $\mathrm{med}(u \mid \text{city}=c,\ \text{market}=m)$.
+\end{frame}
+
+\begin{frame}{Ranking miast --- rynek sprzedazy}
+  \begin{columns}
+    \column{0.42\textwidth}
+    \scriptsize
+    \begin{tabular}{lrr}
+      \toprule
+      Miasto & $n$ & med. PLN/m\textsuperscript{2} \\
+      \midrule
+      Warszawa    & \num{59246} & \num{16900} \\
+      Krakow      & \num{29026} & \num{15357} \\
+      Gdansk      & \num{19210} & \num{13422} \\
+      Wroclaw     & \num{20200} & \num{12414} \\
+      Gdynia      & \num{8164}  & \num{11891} \\
+      Poznan      & \num{7705}  & \num{10581} \\
+      \dots       & \dots       & \dots       \\
+      Lodz        & \num{15300} & \num{7970}  \\
+      Czestochowa & \num{2657}  & \num{6392}  \\
+      \bottomrule
+    \end{tabular}
+    \column{0.58\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/06_city_ppsqm_rank_sale.png}
+  \end{columns}
+  \medskip
+  \footnotesize
+  Warszawa jest najdrozsza (mediana $\approx\num{16900}$ PLN/m\textsuperscript{2}),
+  ponad $2.6\times$ drozsza niz Czestochowa. Metropolie dominuja czolo rankingu.
+\end{frame}
+
+\begin{frame}{Ranking miast --- rynek najmu}
+  \begin{columns}
+    \column{0.42\textwidth}
+    \scriptsize
+    \begin{tabular}{lrr}
+      \toprule
+      Miasto & $n$ & med. PLN/m\textsuperscript{2} \\
+      \midrule
+      Warszawa & \num{28414} & 80.2 \\
+      Gdansk   & \num{3595}  & 66.5 \\
+      Krakow   & \num{12661} & 65.1 \\
+      Wroclaw  & \num{6676}  & 62.5 \\
+      Gdynia   & \num{1483}  & 55.6 \\
+      Poznan   & \num{3890}  & 52.5 \\
+      \dots    & \dots       & \dots \\
+      Lodz     & \num{5214}  & 45.2 \\
+      Radom    & \num{257}   & 40.0 \\
+      \bottomrule
+    \end{tabular}
+    \column{0.58\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/06_city_ppsqm_box_rent.png}
+  \end{columns}
+  \medskip
+  \footnotesize
+  Hierarchia miast w najmie jest zblizona do sprzedazy, lecz rozpietosc
+  wzgledna jest mniejsza (Warszawa $\approx 2\times$ drozsza niz Radom).
+\end{frame}
+
+\begin{frame}{Sprzedaz vs. najem --- zestawienie miast}
+  \centering
+  \includegraphics[width=0.8\linewidth]{outputs/06_city_sale_vs_rent.png}
+  \medskip
+  \footnotesize
+  \raggedright
+  Os lewa (niebieska) --- mediana ceny za m\textsuperscript{2} sprzedazy;
+  os prawa (pomaranczowa) --- najmu. Oba rynki wykazuja silnie skorelowana
+  hierarchie miast, co potwierdza wspolny czynnik lokalizacyjny napedzajacy ceny.
+\end{frame}
+
+\begin{frame}{Analiza oplacalnosci: stopa zwrotu z najmu}
+  Laczymy oba rynki wskaznikiem \textbf{brutto stopy zwrotu z najmu}
+  (\emph{gross rental yield}) dla miasta $c$:
+  \[
+    \mathrm{Yield}_c \;=\; \frac{12 \cdot \mathrm{med}(u_{\text{rent},c})}
+                                {\mathrm{med}(u_{\text{sale},c})} \times 100\%,
+  \]
+  gdzie licznik to przyblizony roczny czynsz za m\textsuperscript{2},
+  a mianownik --- cena zakupu za m\textsuperscript{2}.
+
+  \begin{columns}
+    \column{0.42\textwidth}
+    \scriptsize
+    \begin{tabular}{lr}
+      \toprule
+      Miasto & Yield [\%] \\
+      \midrule
+      Radom       & 7.59 \\
+      Katowice    & 7.35 \\
+      Czestochowa & 7.30 \\
+      Szczecin    & 7.19 \\
+      \dots       & \dots \\
+      Warszawa    & 5.70 \\
+      Gdynia      & 5.61 \\
+      Krakow      & 5.09 \\
+      \bottomrule
+    \end{tabular}
+    \column{0.58\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{outputs/06_city_rental_yield.png}
+  \end{columns}
+  \medskip
+  \footnotesize
+  \alert{Wniosek inwestycyjny:} najwyzsza rentownosc najmu wystepuje w
+  tanszych miastach (Radom, Katowice $>7\%$), a najnizsza w najdrozszych
+  metropoliach (Krakow $\approx 5.1\%$) --- klasyczna odwrotna zaleznosc
+  cena--rentownosc.
+\end{frame}
+
+%==============================================================================
+\section{Podsumowanie}
+%==============================================================================
+\begin{frame}{Wnioski i dalsze kroki}
+  \textbf{Kluczowe ustalenia:}
+  \begin{itemize}
+    \item Rozklad cen jest prawoskosny i leptokurtyczny; transformacja
+          $\ln(y)$ przybliza go do normalnego (log-normalnosc).
+    \item Powierzchnia i liczba pokoi to najsilniejsze predyktory ceny.
+    \item Odleglosci do punktow uzytecznosci koreluja ujemnie z cena.
+    \item Detekcja outlierow na skali log jest najbardziej wiarygodna.
+    \item Hierarchia cen miedzy miastami jest wspolna dla sprzedazy i najmu
+          (Warszawa > Krakow > Gdansk > \dots); najwyzsza rentownosc najmu
+          oferuja tansze miasta ($>7\%$).
+  \end{itemize}
+  \medskip
+  \textbf{Nastepne etapy projektu:}
+  \begin{enumerate}
+    \item Inzynieria cech i imputacja brakow (\texttt{condition}, \texttt{buildYear}).
+    \item Kodowanie zmiennych kategorycznych i redukcja wspolliniowosci.
+    \item Modelowanie $\ln(y)$ regresorami (liniowy baseline $\rightarrow$ modele drzewiaste).
+    \item Walidacja krzyzowa i metryki ($\mathrm{RMSE}$, $\mathrm{MAE}$, $R^2$).
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}
+  \centering
+  \Large Dziekuje za uwage \\[1em]
+  \normalsize Pytania i dyskusja
+\end{frame}
+
+\end{document}
