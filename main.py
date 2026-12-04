@@ -16,7 +16,7 @@ Zakres:
 Wyniki (wykresy + raporty CSV/TXT) zapisywane sa do katalogu ./outputs.
 
 Uruchomienie:
-    python eda_profiling.py
+    python main.py
 """
 
 from __future__ import annotations

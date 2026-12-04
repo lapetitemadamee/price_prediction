@@ -1,0 +1,52 @@
+{
+  "sale": {
+    "market": "sale",
+    "main_model": "HGB",
+    "n_train": 156596,
+    "n_test": 38972,
+    "best_params": {
+      "Ridge": {
+        "model__alpha": 0.03162277660168379
+      },
+      "HGB": {
+        "model__min_samples_leaf": 20.0,
+        "model__max_leaf_nodes": 255.0,
+        "model__max_depth": null,
+        "model__learning_rate": 0.05,
+        "model__l2_regularization": 0.0
+      },
+      "RF": "parametry stale (referencja)"
+    },
+    "residuals_ln": {
+      "resid_mean": -0.00030754767262075394,
+      "resid_std": 0.1178700923911295,
+      "resid_skew": 0.04285416138128096,
+      "resid_kurtosis": 3.4773017508954824
+    },
+    "best_on_test": "HGB"
+  },
+  "rent": {
+    "market": "rent",
+    "main_model": "RF",
+    "n_train": 56818,
+    "n_test": 14029,
+    "best_params": {
+      "Ridge": {
+        "model__alpha": 0.03162277660168379
+      },
+      "HGB": "parametry stale (referencja)",
+      "RF": {
+        "model__min_samples_leaf": 1.0,
+        "model__max_features": 0.3,
+        "model__max_depth": null
+      }
+    },
+    "residuals_ln": {
+      "resid_mean": 0.002766064123509449,
+      "resid_std": 0.1555717701663425,
+      "resid_skew": 0.19280334439559366,
+      "resid_kurtosis": 1.7126631012284648
+    },
+    "best_on_test": "RF"
+  }
+}

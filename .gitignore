@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Srodowiska wirtualne i sekrety
+.venv/
+venv/
+env/
+.env
+
+# ---------------------------------------------------------------
+# Wytrenowane modele (rent_rf.joblib ma ok. 130 MB - powyzej limitu
+# 100 MB na plik w GitHub). Odtwarzane poleceniem: python export_models.py
+# ---------------------------------------------------------------
+models/
+
+# ---------------------------------------------------------------
+# LaTeX - pliki pomocnicze (zostaja: prezentacja.tex i prezentacja.pdf)
+# ---------------------------------------------------------------
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.nav
+*.out
+*.snm
+*.toc
+*.synctex.gz
+*.bbl
+*.blg
+*.vrb
+*.gz
+
+# ---------------------------------------------------------------
+# Logi i pliki tymczasowe z uruchomien
+# ---------------------------------------------------------------
+*.err
+*.tmp
+_pages/
+build*.txt
+
+# ---------------------------------------------------------------
+# Edytory i system operacyjny
+# ---------------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -13,6 +13,7 @@
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[polish]{babel}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{booktabs}
@@ -511,6 +512,375 @@
 \end{frame}
 
 %==============================================================================
+\section{Sformulowanie problemu ML}
+%==============================================================================
+\begin{frame}{Etap II: problem regresji i zmienna celu}
+  Dla kazdego rynku $m\in\{\text{sprzedaz},\text{najem}\}$ uczymy osobny model
+  na probie $\{(\bm{x}_i,y_i)\}_{i=1}^{n}$. Z analizy EDA (prawoskosnosc,
+  log-normalnosc) wynika model w skali logarytmicznej:
+  \[
+    t_i=\ln y_i = f(\bm{x}_i)+\varepsilon_i,\qquad
+    \hat{y}(\bm{x})=\exp\!\big(\hat f(\bm{x})\big).
+  \]
+  Estymator minimalizuje zregularyzowane ryzyko empiryczne:
+  \[
+    \hat f=\arg\min_{f\in\mathcal{F}}\;\frac1n\sum_{i=1}^{n}\big(t_i-f(\bm{x}_i)\big)^2+\Omega(f).
+  \]
+  \begin{block}{Powrot do PLN --- poprawka na obciazenie}
+    Gdy $\varepsilon\sim\mathcal{N}(0,\sigma^2)$, to $\mathbb{E}[y\mid\bm{x}]=e^{f(\bm{x})}e^{\sigma^2/2}$,
+    zatem $\exp(\hat f)$ estymuje \emph{mediane} warunkowa. Dla uzyskanych reszt
+    ($\hat\sigma\approx0.12$ sprzedaz, $0.16$ najem) czynnik $e^{\hat\sigma^2/2}$
+    wynosi ok.\ $1.007$ i $1.012$, wiec poprawke pomijamy.
+  \end{block}
+  \small Interpretacja: $\mathrm{RMSE}_{\ln}=\delta \Rightarrow$ typowy blad wzgledny $\approx e^{\delta}-1$.
+\end{frame}
+
+\begin{frame}{Inzynieria cech i obsluga brakow}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \textbf{Cechy pochodne} (obliczane wewnatrz pipeline'u):
+    \begin{align*}
+      \text{floorRatio}&=\frac{\text{floor}}{\text{floorCount}}\\
+      \text{sqmPerRoom}&=\frac{\text{squareMeters}}{\text{rooms}}\\
+      \text{lnSqm}&=\ln(\text{squareMeters})\\
+      \text{monthIdx}&=\text{liczba miesiecy od 2023-08}
+    \end{align*}
+    Zmienne tak/nie $\to\{1,0\}$ (brak $=$ NaN).
+    \column{0.48\textwidth}
+    \textbf{Braki i kodowanie:}
+    \begin{itemize}
+      \item Ridge, RF: mediana + wskaznik braku $\mathbb{1}[x_{ij}=\text{NA}]$;
+            Ridge dodatkowo standaryzacja $z=(x-\bar x)/s$.
+      \item Kategorie (\texttt{city}, \texttt{type}, \texttt{ownership},
+            \texttt{buildingMaterial}, \texttt{condition}): one-hot;
+            brak $\to$ kategoria ,,missing''.
+      \item Gradient Boosting: NaN natywnie, kategorie jako zmienne
+            kategoryczne (bez one-hot).
+      \item Outliery \emph{nie sa usuwane} ($\ln y$ ogranicza ich wplyw).
+    \end{itemize}
+  \end{columns}
+  \medskip
+  \small Wszystkie transformacje sa dopasowywane wylacznie na zbiorze treningowym
+  (brak wycieku informacji).
+\end{frame}
+
+\begin{frame}{Protokol walidacji --- podzial grupowy}
+  W danych te same ogloszenia wystepuja w kilku miesiacach:
+  \begin{table}\centering\small
+    \begin{tabular}{lrrrr}
+      \toprule
+      Rynek & wiersze & unikalne \texttt{id} & train & test \\
+      \midrule
+      sprzedaz & \num{195568} & \num{92967} & \num{156596} & \num{38972} \\
+      najem    & \num{70847}  & \num{37941} & \num{56818}  & \num{14029} \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \begin{itemize}
+    \item Losowy podzial wierszy umiescilby kopie tego samego mieszkania w train i test
+          $\Rightarrow$ zawyzone wyniki (wyciek).
+    \item Stosujemy \textbf{GroupShuffleSplit} 80/20 wg \texttt{id} (rozlaczne grupy, ziarno 42)
+          oraz \textbf{GroupKFold} ($K=5$) do strojenia:
+  \end{itemize}
+  \[
+    \mathrm{CV}(\theta)=\frac1K\sum_{k=1}^{K}\sqrt{\frac{1}{|V_k|}\sum_{i\in V_k}\big(t_i-\hat f^{(-k)}_\theta(\bm{x}_i)\big)^2},
+    \qquad \hat\theta=\arg\min_\theta \mathrm{CV}(\theta).
+  \]
+  \small Zbior testowy uzyty jednorazowo, po wyborze hiperparametrow.
+\end{frame}
+
+%==============================================================================
+\section{Modele i matematyka metod}
+%==============================================================================
+\begin{frame}{Baseline: model naiwny i regresja Ridge}
+  \textbf{Model naiwny} (z prezentacji 05.11): mediana ceny za m\textsuperscript{2} w miescie $c$:
+  \[
+    \hat y_i=\mathrm{med}\!\left(\tfrac{y_j}{a_j}\;\middle|\;\text{city}_j=c(i),\ j\in\text{train}\right)\cdot a_i .
+  \]
+  \textbf{Ridge} (baseline liniowy w skali $\ln$):
+  \[
+    \hat{\bm\beta}=\arg\min_{\bm\beta}\|\bm t-\bm X\bm\beta\|_2^2+\lambda\|\bm\beta\|_2^2
+    =(\bm X^\top\bm X+\lambda\bm I)^{-1}\bm X^\top\bm t .
+  \]
+  \begin{itemize}
+    \item Kara $\ell_2$ stabilizuje estymacje przy wspolliniowych cechach (odleglosci do POI, \texttt{rooms}--\texttt{squareMeters}).
+    \item $\lambda$ z 5-fold CV na siatce $10^{-2}\dots10^{3}$: wybrano $\lambda\approx0.032$
+          (slaba regularyzacja --- $n\gg p$).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Metoda dla najmu: Random Forest}
+  \[
+    \hat f(\bm x)=\frac1B\sum_{b=1}^{B}T_b(\bm x),\qquad B=200,
+  \]
+  drzewa $T_b$ uczone na probach bootstrapowych ($70\%$ danych) z losowym podzbiorem cech w kazdym podziale.
+  Podzial wezla $S$ maksymalizuje redukcje wariancji:
+  \[
+    \Delta I=\mathrm{Var}(S)-\tfrac{|S_L|}{|S|}\mathrm{Var}(S_L)-\tfrac{|S_R|}{|S|}\mathrm{Var}(S_R).
+  \]
+  \begin{block}{Dlaczego usrednianie pomaga?}
+    Dla $B$ drzew o wariancji $\sigma^2$ i sredniej korelacji $\rho$:
+    \[
+      \mathrm{Var}\big(\hat f\big)=\rho\,\sigma^2+\frac{1-\rho}{B}\,\sigma^2 .
+    \]
+    Losowanie cech (\texttt{max\_features}$=0.3$) obniza $\rho$, a glebokie drzewa
+    (\texttt{min\_samples\_leaf}$=1$) obnizaja obciazenie.
+  \end{block}
+  \small Najem: mniejsza proba ($\approx 57$ tys.) i szum ogloszen $\Rightarrow$ metoda
+  odporna na wariancje, z niewielka liczba hiperparametrow.
+\end{frame}
+
+\begin{frame}{Metoda dla sprzedazy: Gradient Boosting}
+  Model addytywny budowany stopniowo, $F_0=\bar t$, a dla $k=1,\dots,K$:
+  \[
+    r_{ik}=-\left.\frac{\partial L(t_i,F)}{\partial F}\right|_{F=F_{k-1}(\bm x_i)}=t_i-F_{k-1}(\bm x_i),
+    \qquad F_k=F_{k-1}+\nu\,h_k ,
+  \]
+  gdzie $L=\tfrac12(t-F)^2$, $h_k$ --- drzewo dopasowane do residuow, $\nu=0.05$ --- krok uczenia.
+  Zysk z podzialu (gradient $G$, hesjan $H$, kara $\lambda_2$):
+  \[
+    \mathrm{Gain}=\tfrac12\!\left[\frac{G_L^2}{H_L+\lambda_2}+\frac{G_R^2}{H_R+\lambda_2}-\frac{(G_L+G_R)^2}{H_L+H_R+\lambda_2}\right].
+  \]
+  \begin{itemize}
+    \item Wersja histogramowa (255 przedzialow) --- szybka dla $n\approx1.6\cdot10^{5}$.
+    \item Wczesne zatrzymanie (10\% walidacji, cierpliwosc 25 iteracji) zapobiega przeuczeniu.
+    \item Wybrane (CV): \texttt{max\_leaf\_nodes}$=255$, \texttt{min\_samples\_leaf}$=20$, $\lambda_2=0$.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Dwie metody dla dwoch rynkow --- wyniki walidacji krzyzowej}
+  \begin{table}\centering\small
+    \begin{tabular}{llccc}
+      \toprule
+      Rynek & Model & CV RMSE($\ln$) & odch.\ std. & strojony \\
+      \midrule
+      sprzedaz & Ridge                  & 0.1765 & 0.0008 & tak \\
+      sprzedaz & Random Forest          & 0.1285 & 0.0010 & nie \\
+      sprzedaz & \textbf{Gradient Boosting} & \textbf{0.1206} & 0.0017 & tak \\
+      \midrule
+      najem    & Ridge                  & 0.2090 & 0.0025 & tak \\
+      najem    & Gradient Boosting      & 0.1599 & 0.0022 & nie \\
+      najem    & \textbf{Random Forest} & \textbf{0.1610} & 0.0022 & tak \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \begin{itemize}
+    \item Sprzedaz: GB wyraznie lepszy od RF ($0.1206$ vs.\ $0.1285$, roznica $\gg$ odch.\ std.).
+    \item Najem: GB i RF sa w CV \alert{statystycznie nierozroznialne}
+          ($0.1599$ vs.\ $0.1610$, w granicach $1\sigma$); RF wybrano jako druga,
+          odmienna metode projektu, a na tescie byl nieznacznie lepszy.
+  \end{itemize}
+\end{frame}
+
+%==============================================================================
+\section{Wyniki na zbiorze testowym}
+%==============================================================================
+\begin{frame}{Metryki oceny}
+  Dla zbioru testowego $\mathcal{T}$ (po powrocie do PLN):
+  \[
+    \mathrm{MAE}=\tfrac1n\sum|y_i-\hat y_i|,\quad
+    \mathrm{RMSE}=\sqrt{\tfrac1n\sum(y_i-\hat y_i)^2},
+  \]
+  \[
+    R^2=1-\frac{\sum(y_i-\hat y_i)^2}{\sum(y_i-\bar y)^2},\qquad
+    \mathrm{MAPE}=\frac{100\%}{n}\sum\frac{|y_i-\hat y_i|}{y_i}.
+  \]
+  Dodatkowo $R^2$ i RMSE w skali $\ln y$ oraz \textbf{95\% przedzialy ufnosci}
+  (bootstrap percentylowy, $B=300$ replik zbioru testowego):
+  \[
+    \mathrm{CI}_{95\%}=\big[\,q_{2.5\%}(\hat m^{*}_1,\dots,\hat m^{*}_B),\ q_{97.5\%}(\hat m^{*}_1,\dots,\hat m^{*}_B)\,\big].
+  \]
+\end{frame}
+
+\begin{frame}{Wyniki: porownanie modeli}
+  \begin{table}\centering\scriptsize
+    \begin{tabular}{llrrrr}
+      \toprule
+      Rynek & Model & MAE [PLN] & RMSE [PLN] & $R^2$ & MAPE [\%] \\
+      \midrule
+      sprzedaz & Naiwny            & \num{154566} & \num{227210} & 0.696 & 18.93 \\
+      sprzedaz & Ridge             & \num{115247} & \num{179428} & 0.811 & 14.03 \\
+      sprzedaz & Random Forest     & \num{72184}  & \num{119711} & 0.916 & 9.03 \\
+      sprzedaz & \textbf{Grad.\ Boosting} & \textbf{\num{68905}} & \textbf{\num{110812}} & \textbf{0.928} & \textbf{8.69} \\
+      \midrule
+      najem & Naiwny              & 787 & 1204 & 0.722 & 20.38 \\
+      najem & Ridge               & 656 & 1074 & 0.779 & 16.08 \\
+      najem & Grad.\ Boosting     & 475 & 777  & 0.884 & 11.92 \\
+      najem & \textbf{Random Forest} & \textbf{459} & \textbf{750} & \textbf{0.892} & \textbf{11.61} \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \small 95\% CI (bootstrap): sprzedaz GB: MAPE $[8.60;\,8.77]$, $R^2\in[0.925;\,0.931]$;
+  najem RF: MAPE $[11.43;\,11.80]$, $R^2\in[0.886;\,0.899]$.
+  Blad MAPE spadl wzgledem modelu naiwnego o $54\%$ (sprzedaz) i $43\%$ (najem).
+\end{frame}
+
+\begin{frame}{Porownanie modeli --- sprzedaz}
+  \centering
+  \includegraphics[width=\linewidth]{outputs/ml/10_model_comparison_sale.png}
+  \begin{itemize}\small
+    \item Kazdy kolejny stopien zlozonosci poprawia wynik: naiwny $\to$ Ridge $\to$ RF $\to$ GB.
+    \item Przedzialy ufnosci GB i RF sie nie pokrywaja (MAPE: $[8.60;8.77]$ vs.\ $[8.94;9.12]$).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Porownanie modeli --- najem}
+  \centering
+  \includegraphics[width=\linewidth]{outputs/ml/10_model_comparison_rent.png}
+  \begin{itemize}\small
+    \item RF i GB daja bardzo zblizone wyniki (CI czesciowo sie pokrywaja):
+          roznica MAE $\approx 17$ PLN/mies.
+    \item Oba modele drzewiaste wyraznie przewyzszaja Ridge ($R^2$ $0.88$--$0.89$ vs.\ $0.78$)
+          $\Rightarrow$ silna nieliniowosc i interakcje (powierzchnia $\times$ lokalizacja).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Predykcja vs.\ wartosc rzeczywista --- sprzedaz (GB)}
+  \centering
+  \includegraphics[width=0.88\linewidth,height=0.68\textheight,keepaspectratio]{outputs/ml/11_pred_vs_actual_sale.png}
+\end{frame}
+
+\begin{frame}{Predykcja vs.\ wartosc rzeczywista --- najem (RF)}
+  \centering
+  \includegraphics[width=0.88\linewidth,height=0.68\textheight,keepaspectratio]{outputs/ml/11_pred_vs_actual_rent.png}
+\end{frame}
+
+%==============================================================================
+\section{Diagnostyka modeli}
+%==============================================================================
+\begin{frame}{Diagnostyka reszt (skala $\ln$)}
+  Reszta: $e_i=\ln y_i-\ln\hat y_i$. Oczekujemy $\mathbb{E}[e]\approx0$ i stalej wariancji.
+  \begin{table}\centering\small
+    \begin{tabular}{lrrrr}
+      \toprule
+      Model & srednia $\bar e$ & $s_e$ & skosnosc & kurtoza nadw. \\
+      \midrule
+      sprzedaz (GB) & $-0.0003$ & 0.118 & 0.04 & 3.48 \\
+      najem (RF)    & $+0.0028$ & 0.156 & 0.19 & 1.71 \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  \centering
+  \includegraphics[width=0.95\linewidth,height=0.46\textheight,keepaspectratio]{outputs/ml/12_residual_diagnostics_sale.png}
+  \par\small Reszty wysrodkowane, symetryczne, bez widocznej heteroskedastycznosci;
+  lekko ciezsze ogony (kurtoza $>0$) --- pojedyncze ogloszenia o nietypowej cenie.
+\end{frame}
+
+\begin{frame}{Blad predykcji wg miasta}
+  \begin{columns}[T]
+    \column{0.5\textwidth}
+    \centering \small \textbf{Sprzedaz (GB)}\\
+    \includegraphics[width=\linewidth,height=0.46\textheight,keepaspectratio]{outputs/ml/13_error_by_city_sale.png}
+    \column{0.5\textwidth}
+    \centering \small \textbf{Najem (RF)}\\
+    \includegraphics[width=\linewidth,height=0.46\textheight,keepaspectratio]{outputs/ml/13_error_by_city_rent.png}
+  \end{columns}
+  \footnotesize
+  Sprzedaz: MAPE od $7.6\%$ (Lublin) do $11.3\%$ (Katowice), model lepszy od naiwnego w kazdym miescie.
+  Najem: od $9.6\%$ (Gdansk) do $16.9\%$ (Bialystok, $n=89$); w Radomiu ($n=46$)
+  model naiwny jest lepszy --- za mala proba.
+\end{frame}
+
+\begin{frame}{Blad wg decyla ceny --- regresja do sredniej}
+  \begin{columns}[T]
+    \column{0.5\textwidth}
+    \centering \small \textbf{Sprzedaz (GB)}\\
+    \includegraphics[width=\linewidth,height=0.46\textheight,keepaspectratio]{outputs/ml/14_error_by_price_decile_sale.png}
+    \column{0.5\textwidth}
+    \centering \small \textbf{Najem (RF)}\\
+    \includegraphics[width=\linewidth,height=0.46\textheight,keepaspectratio]{outputs/ml/14_error_by_price_decile_rent.png}
+  \end{columns}
+  \footnotesize
+  Blad ma ksztalt litery U: najwiekszy dla skrajnych decyli. Obciazenie jest dodatnie dla
+  najtanszych ($+4.5\%$ sprzedaz, $+7.5\%$ najem w D1) i ujemne dla najdrozszych
+  ($-4.3\%$ w D10 sprzedazy) --- typowe zwezanie predykcji ku sredniej.
+\end{frame}
+
+\begin{frame}{Waznosc cech --- permutation importance}
+  Dla cechy $j$ losowo permutujemy jej wartosci w zbiorze testowym ($R=5$ powtorzen):
+  \[
+    \mathrm{PI}_j=\frac1R\sum_{r=1}^{R}\mathrm{RMSE}_{\ln}\big(\bm X^{(j,r)}_{\text{perm}}\big)-\mathrm{RMSE}_{\ln}(\bm X).
+  \]
+  \begin{columns}[T]
+    \column{0.5\textwidth}
+    \centering \small \textbf{Sprzedaz (GB)}\\
+    \includegraphics[width=\linewidth,height=0.46\textheight,keepaspectratio]{outputs/ml/15_permutation_importance_sale.png}
+    \column{0.5\textwidth}
+    \centering \small \textbf{Najem (RF)}\\
+    \includegraphics[width=\linewidth,height=0.46\textheight,keepaspectratio]{outputs/ml/15_permutation_importance_rent.png}
+  \end{columns}
+  \footnotesize
+  Dominuja \texttt{squareMeters} ($0.29$ / $0.26$) i \texttt{city} ($0.28$ / $0.14$), potem
+  wspolrzedne, \texttt{buildYear}, \texttt{centreDistance}. Cechy skorelowane (lokalizacja)
+  dziela sie waznoscia.
+\end{frame}
+
+%==============================================================================
+\section{Wplyw zmiennych na predykcje}
+%==============================================================================
+\begin{frame}{Jak mierzymy wplyw zmiennej (partial dependence)}
+  Dla cechy $j$ i wartosci odniesienia $v_0$ (mediana) liczymy sredni \emph{wzgledny} efekt:
+  \[
+    \Delta_j(v)=\frac{100}{N}\sum_{i=1}^{N}\Big(\exp\!\big[\hat f(v,\bm x_{i,-j})-\hat f(v_0,\bm x_{i,-j})\big]-1\Big)\ [\%],
+  \]
+  gdzie $\bm x_{i,-j}$ --- pozostale cechy $i$-tego mieszkania ($N=1500$ z testu).
+  Pasmo $10$--$90\%$ pokazuje rozrzut krzywych ICE (heterogenicznosc efektu).
+  \begin{block}{Elastycznosc cenowa wzgledem powierzchni}
+    Z krancow zakresu: $\varepsilon_a\approx\dfrac{\Delta\ln \hat y}{\Delta\ln a}$ wynosi ok.\
+    $0.74$ (sprzedaz) i ok.\ $0.60$ (najem) $<1$, czyli cena rosnie wolniej niz
+    metraz $\Rightarrow$ cena za m\textsuperscript{2} \emph{maleje} wraz z powierzchnia.
+  \end{block}
+  \small Uwaga: efekt ceteris paribus przy skorelowanych cechach (np.\ \texttt{rooms}
+  przy stalym metrazu) interpretujemy ostroznie.
+\end{frame}
+
+\begin{frame}{Wplyw zmiennych --- sprzedaz (GB)}
+  \centering
+  \includegraphics[width=0.86\linewidth,height=0.74\textheight,keepaspectratio]{outputs/ml/17_feature_effects_sale.png}
+  \par\footnotesize Powierzchnia: od $-36\%$ (28 m\textsuperscript{2}) do $+90\%$ (120 m\textsuperscript{2});
+  rok budowy po $2000$: do $+20\%$; centrum ($0.4$ km) $+7\%$ vs.\ $11$ km $-5\%$;
+  pietro i liczba pokoi $<3\%$.
+\end{frame}
+
+\begin{frame}{Wplyw zmiennych --- najem (RF)}
+  \centering
+  \includegraphics[width=0.86\linewidth,height=0.74\textheight,keepaspectratio]{outputs/ml/17_feature_effects_rent.png}
+  \par\footnotesize Powierzchnia: od $-21\%$ do $+97\%$; rok budowy: $-5\%$ do $+12\%$;
+  centrum: $+6\%$ do $-3.5\%$; liczba pokoi: $-4\%$ do $+7\%$ (przy stalym metrazu); pietro $<1\%$.
+\end{frame}
+
+\begin{frame}{Efekt lokalizacji: te same mieszkania w roznych miastach}
+  \centering
+  \includegraphics[width=0.9\linewidth,height=0.50\textheight,keepaspectratio]{outputs/ml/18_city_effect.png}
+  \par\footnotesize Zmieniamy wylacznie etykiete \texttt{city} (ta sama proba mieszkan).
+  Hierarchia zgodna z EDA: Warszawa $>$ Krakow/Gdansk/Wroclaw $\gg$ Czestochowa/Radom
+  (sprzedaz). \alert{Uwaga:} wspolrzedne i odleglosc od centrum pozostaja z miasta
+  oryginalnego, wiec pokazany efekt jest \emph{dolnym oszacowaniem} wplywu lokalizacji
+  --- szczegolnie dla najmu, gdzie RF czesc informacji o miescie czerpie z wspolrzednych.
+\end{frame}
+
+\begin{frame}{Interakcja: powierzchnia $\times$ odleglosc od centrum}
+  \centering
+  \includegraphics[width=0.9\linewidth,height=0.55\textheight,keepaspectratio]{outputs/ml/19_area_distance_heatmap.png}
+  \par\footnotesize Przewidywana cena $\exp\big(\overline{\hat f}\big)$ na siatce $20\times20$.
+  Poziomice sa niemal pionowe: o cenie decyduje glownie metraz; bliskosc centrum
+  podnosi cene przede wszystkim dla duzych mieszkan (wygiecie poziomic).
+\end{frame}
+
+\begin{frame}{Ograniczenia i zagrozenia dla trafnosci}
+  \begin{itemize}
+    \item \textbf{Ceny ofertowe, nie transakcyjne} --- systematyczny rozjazd z cenami sprzedazy.
+    \item \textbf{Krotki horyzont} (sprzedaz: 11 miesiecy, najem: 8): \texttt{monthIdx} wychwytuje dryf,
+          lecz modelu nie walidowano na przyszlych okresach (wymagalby podzialu czasowego).
+    \item \textbf{Mozliwy wyciek resztkowy}: to samo mieszkanie moze byc wystawione pod nowym \texttt{id}.
+    \item \textbf{Ograniczone strojenie}: $10$ (GB) i $6$ (RF) konfiguracji; wybrane
+          \texttt{max\_leaf\_nodes}$=255$ lezy na granicy siatki.
+    \item \textbf{Wybor metody dla najmu}: roznica RF vs.\ GB jest w granicach niepewnosci.
+    \item Male miasta (Radom, Bialystok, Czestochowa w najmie): niska licznosc, wyzsze bledy.
+  \end{itemize}
+\end{frame}
+
+%==============================================================================
 \section{Podsumowanie}
 %==============================================================================
 \begin{frame}{Wnioski i dalsze kroki}
@@ -526,13 +896,16 @@
           oferuja tansze miasta ($>7\%$).
   \end{itemize}
   \medskip
-  \textbf{Nastepne etapy projektu:}
-  \begin{enumerate}
-    \item Inzynieria cech i imputacja brakow (\texttt{condition}, \texttt{buildYear}).
-    \item Kodowanie zmiennych kategorycznych i redukcja wspolliniowosci.
-    \item Modelowanie $\ln(y)$ regresorami (liniowy baseline $\rightarrow$ modele drzewiaste).
-    \item Walidacja krzyzowa i metryki ($\mathrm{RMSE}$, $\mathrm{MAE}$, $R^2$).
-  \end{enumerate}
+  \textbf{Modelowanie (etap II):}
+  \begin{itemize}
+    \item Sprzedaz --- Gradient Boosting: $R^2=0.928$, MAPE $=8.7\%$ (naiwny: $18.9\%$).
+    \item Najem --- Random Forest: $R^2=0.892$, MAPE $=11.6\%$ (naiwny: $20.4\%$).
+    \item Podzial grupowy wg \texttt{id} zapobiega wyciekowi; $\ln y$ daje reszty wysrodkowane i symetryczne.
+    \item Najwazniejsze cechy: powierzchnia i miasto; efekt metrazu o elastycznosci $<1$.
+  \end{itemize}
+  \medskip
+  \textbf{Dalsze kroki:} walidacja czasowa na nowszych miesiacach, kalibracja
+  przedzialow predykcji, szersze strojenie, cechy przestrzenne (np.\ klastry lokalizacji).
 \end{frame}
 
 \begin{frame}
